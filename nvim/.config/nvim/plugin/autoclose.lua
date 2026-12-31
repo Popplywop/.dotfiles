@@ -109,6 +109,105 @@ for _, q in ipairs(quotes) do
 	end)
 end
 
+-- Tags: in markup filetypes, ">" that finishes an opening tag also inserts
+-- its closing tag after the cursor:
+--
+--   <div class="x"|   ->   <div class="x">|</div>
+--
+-- Self-closing tags (<br/>), closing tags (</div>), <!doctype>, <?xml?> and
+-- HTML void elements (<br>, <img>, ...) are left alone. The "<" must not
+-- follow a word character, which skips generics like List<string> in Razor
+-- code blocks and useState<number> in TSX.
+local tag_filetypes = {
+	html = "html",
+	xhtml = "html",
+	razor = "html",
+	cshtml = "html",
+	vue = "html",
+	svelte = "html",
+	astro = "html",
+	javascriptreact = "jsx",
+	typescriptreact = "jsx",
+	xml = "xml",
+	svg = "xml",
+	xsd = "xml",
+	xslt = "xml",
+}
+
+local void_elements = {}
+for _, name in ipairs({
+	"area", "base", "br", "col", "embed", "hr", "img", "input",
+	"link", "meta", "param", "source", "track", "wbr",
+}) do
+	void_elements[name] = true
+end
+
+-- The tag name being closed by a ">" typed now, or nil if this ">" isn't the
+-- end of an opening tag that needs a closer.
+local function tag_to_close(line_before, kind)
+	local name, rest = line_before:match("<([%a_][%w_%-%.:]*)([^<>]*)$")
+	if not name then
+		return nil
+	end
+	local lt = #line_before - #rest - #name -- column of "<"
+	if line_before:sub(lt - 1, lt - 1):match("[%w_]") then
+		return nil
+	end
+	if rest:match("/%s*$") then
+		return nil
+	end
+	if kind == "html" and void_elements[name:lower()] then
+		return nil
+	end
+	return name
+end
+
+-- Runs after the ">" is in the buffer. Reading the line inside the ">" expr
+-- mapping itself is unreliable: when keys arrive in a burst (Neovim busy,
+-- pasted keys, macros) Neovim batches the preceding characters and the line
+-- can still be missing them. A <Cmd> step only runs once they have landed.
+-- The closer is fed back as typed keys at the front of typeahead, so it stays
+-- part of the same insert for undo and dot-repeat.
+function _G.__autoclose_tag()
+	local kind = tag_filetypes[vim.bo.filetype]
+	local line = vim.api.nvim_get_current_line()
+	local col = vim.api.nvim_win_get_cursor(0)[2]
+	local before, after = line:sub(1, col), line:sub(col + 1)
+	if before:sub(-1) ~= ">" then
+		return
+	end
+
+	-- Typed the closing tag by hand in front of the one inserted earlier:
+	-- <p>hi</p>|</p>  ->  <p>hi</p>|
+	local typed = before:match("</[%a_][%w_%-%.:]*%s*>$")
+	if typed then
+		local dup = after:match("^</[%a_][%w_%-%.:]*%s*>")
+		if dup and dup:gsub("%s", "") == typed:gsub("%s", "") then
+			vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(("<Del>"):rep(#dup), true, false, true), "ni", false)
+		end
+		return
+	end
+
+	local name = tag_to_close(before:sub(1, -2), kind)
+	if not name then
+		return
+	end
+	local closer = "</" .. name .. ">"
+	-- Already closed right here (e.g. retyping the ">" of an existing tag).
+	if after:sub(1, #closer) == closer then
+		return
+	end
+	local keys = vim.api.nvim_replace_termcodes(closer .. left:rep(#closer), true, false, true)
+	vim.api.nvim_feedkeys(keys, "ni", false)
+end
+
+map(">", function()
+	if not tag_filetypes[vim.bo.filetype] then
+		return ">"
+	end
+	return "><Cmd>lua _G.__autoclose_tag()<CR>"
+end)
+
 -- <BS> between an empty pair removes both halves.
 local function is_pair(before, after)
 	if pairs_open[before] == after then
@@ -130,11 +229,12 @@ map("<BS>", function()
 	return "<BS>"
 end)
 
--- <CR> between an empty pair opens a properly indented block:
+-- <CR> between an empty pair, or between an opening and closing tag, opens a
+-- properly indented block:
 --
---   foo(|)   ->   foo(
---                     |
---                 )
+--   foo(|)   ->   foo(          <div>|</div>   ->   <div>
+--                     |                                 |
+--                 )                                 </div>
 --
 -- <Esc>O re-runs the indent logic for the filetype instead of guessing at
 -- shiftwidth here, which keeps cindent/indentexpr/lsp formatting authoritative.
@@ -142,6 +242,12 @@ map("<CR>", function()
 	local before, after = context()
 	if is_pair(before, after) and before ~= after then
 		return "<CR><Esc>O"
+	end
+	if before == ">" and tag_filetypes[vim.bo.filetype] then
+		local rest = vim.api.nvim_get_current_line():sub(vim.api.nvim_win_get_cursor(0)[2] + 1)
+		if rest:match("^</") then
+			return "<CR><Esc>O"
+		end
 	end
 	return "<CR>"
 end)

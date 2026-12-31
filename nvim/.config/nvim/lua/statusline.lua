@@ -36,14 +36,48 @@ function _G._statusline()
 	return "%#StlMode# " .. mode .. " %*" .. branch .. " " .. path .. "%=" .. diag .. vim.bo.filetype .. " %l:%c"
 end
 
+-- The repository root above dir and its branch, read from .git directly:
+-- BufEnter fires on every buffer switch and picker, too often to spawn git.
+-- In worktrees and submodules .git is a file naming the
+-- real git folder. The branch is nil on a detached HEAD.
+local function git_info(dir)
+	local dotgit = vim.fs.find(".git", { path = dir, upward = true })[1]
+	if not dotgit then
+		return nil
+	end
+	local function first_line(path)
+		local f = io.open(path, "r")
+		local line = f and f:read("*l")
+		if f then
+			f:close()
+		end
+		return line and vim.trim(line) or ""
+	end
+	local root, git_dir = vim.fs.dirname(dotgit), dotgit
+	if vim.fn.isdirectory(dotgit) == 0 then
+		git_dir = first_line(dotgit):match("^gitdir: (.+)$")
+		if not git_dir then
+			return nil
+		end
+		if not git_dir:match("^/") then
+			git_dir = vim.fs.joinpath(root, git_dir)
+		end
+	end
+	return root, first_line(vim.fs.joinpath(git_dir, "HEAD")):match("^ref: refs/heads/(.+)$")
+end
+
 vim.api.nvim_create_autocmd("BufEnter", {
 	callback = function()
-		local root = vim.fn.system("git rev-parse --show-toplevel 2>/dev/null"):gsub("%s+$", "")
-		if root ~= "" then
-			vim.b.git_branch = vim.fn.system("git branch --show-current 2>/dev/null"):gsub("%s+$", "")
-			vim.b.rel_path = vim.fn.expand("%:p"):sub(#root + 2)
+		local directory = vim.fn.expand("%:p:h")
+		local root, branch
+		if not directory:match("^%a[%w+.-]+://") then -- oil:// and the like
+			root, branch = git_info(directory)
+		end
+
+		vim.b.git_branch = branch
+		if root then
+			vim.b.rel_path = vim.fn.expand("%:p"):sub(#root + (root:sub(-1) == "/" and 1 or 2))
 		else
-			vim.b.git_branch = nil
 			vim.b.rel_path = vim.fn.expand("%:p:~")
 		end
 	end,

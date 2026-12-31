@@ -36,19 +36,86 @@ vim.keymap.set("n", "<leader>dq", function()
 	vim.diagnostic.setqflist({ open = true })
 end, { desc = "all diagnostics (quickfix)" })
 
+-- Order of the completion popup. Neovim only ranks by match quality when a
+-- server's list is complete; Roslyn's never is, so its items would come out in
+-- the server's order whatever was typed. Best match first:
+--   1. starts with what was typed, same case     2. same, ignoring case
+--   3. contains it                               4. any other fuzzy match
+-- and within each, the item the server preselects, fuzzy score (3 and 4 only),
+-- LSP before buffer words, then the server's own order.
+local function completion_key(item, prefix)
+	local lsp_item = vim.tbl_get(item, "user_data", "nvim", "lsp", "completion_item")
+	-- A server may send JSON null (vim.NIL, which is truthy) for filterText.
+	local filter = lsp_item and lsp_item.filterText
+	local text = type(filter) == "string" and filter or (lsp_item and lsp_item.label) or item.word or ""
+	local tier, score = 4, 0
+	if vim.startswith(text, prefix) then
+		tier = 1
+	elseif vim.startswith(text:lower(), prefix:lower()) then
+		tier = 2
+	else
+		tier = text:lower():find(prefix:lower(), 1, true) and 3 or 4
+		score = vim.fn.matchfuzzypos({ text }, prefix)[3][1] or 0
+	end
+	return {
+		tier = tier,
+		preselect = lsp_item and lsp_item.preselect and 0 or 1,
+		score = -score,
+		source = lsp_item and 0 or 1,
+		sort = lsp_item and type(lsp_item.sortText) == "string" and lsp_item.sortText or text,
+		text = text,
+		-- A snippet goes ahead of the keyword it is named after.
+		snippet = lsp_item and lsp_item.kind == vim.lsp.protocol.CompletionItemKind.Snippet and 0 or 1,
+	}
+end
+
+local key_fields = { "tier", "preselect", "score", "source", "sort", "text", "snippet" }
+
+-- Keys are kept for one prefix at a time: a sort compares each item many times.
+local keys, keys_prefix = setmetatable({}, { __mode = "k" }), nil
+
+local function compare_completions(a, b)
+	local col = vim.api.nvim_win_get_cursor(0)[2]
+	local prefix = vim.fn.matchstr(vim.api.nvim_get_current_line():sub(1, col), "\\k*$")
+	if prefix ~= keys_prefix then
+		keys, keys_prefix = setmetatable({}, { __mode = "k" }), prefix
+	end
+	keys[a] = keys[a] or completion_key(a, prefix)
+	keys[b] = keys[b] or completion_key(b, prefix)
+	local ka, kb = keys[a], keys[b]
+	for _, field in ipairs(key_fields) do
+		if ka[field] ~= kb[field] then
+			return ka[field] < kb[field]
+		end
+	end
+	return false
+end
+
 vim.api.nvim_create_autocmd("LspAttach", {
 	group = vim.api.nvim_create_augroup("UserLspConfig", { clear = true }),
 	callback = function(ev)
 		local client = vim.lsp.get_client_by_id(ev.data.client_id)
 
 		if client and client:supports_method("textDocument/completion") then
-			vim.lsp.completion.enable(true, client.id, ev.buf)
+			-- autotrigger also makes Neovim ask again as you type when a list was
+			-- cut short. Roslyn caps every answer at 1000 items, so without it
+			-- the popup is stuck with whatever fitted after the first letter.
+			vim.lsp.completion.enable(true, client.id, ev.buf, {
+				autotrigger = true,
+				cmp = compare_completions,
+			})
 		end
 
 		if client and client:supports_method("textDocument/foldingRange") then
 			local win = vim.api.nvim_get_current_win()
 			vim.wo[win][0].foldmethod = "expr"
 			vim.wo[win][0].foldexpr = "v:lua.vim.lsp.foldexpr()"
+		end
+
+		-- The in-process snippets server (plugin/snippets.lua) only completes;
+		-- LSP keymaps on its buffers would point gd/K at a server that can't answer them.
+		if client and client.name == "snippets" then
+			return
 		end
 
 		local keymap = function(mode, key, action, desc)

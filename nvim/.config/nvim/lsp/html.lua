@@ -13,4 +13,11 @@ return {
 	filetypes = { "html" },
 	root_markers = { ".git" },
 	init_options = { provideFormatter = false },
+	-- The server asks for these sections when validating <style>/<script>
+	-- blocks; with no answer the CSS linter crashes on null settings
+	-- ("this.conf[setting.id]" in lsp.log) every time the file changes.
+	settings = {
+		css = { validate = true },
+		javascript = { validate = true },
+	},
 }

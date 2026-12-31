@@ -17,7 +17,14 @@ vim.keymap.set("n", "<leader>q", ":q<CR>", { silent = true })
 vim.keymap.set("n", "U", "<C-r>")
 
 -- buffers
-vim.keymap.set("n", "<leader>fb", ":buffers<CR>:buffer<Space>", { desc = "switch buffer" })
+vim.keymap.set("n", "<leader>fb", function()
+	require("buffers").open()
+end, { desc = "switch buffer (floating picker)" })
+
+-- keymaps
+vim.keymap.set("n", "<leader>fk", function()
+	require("keymap_picker").open()
+end, { desc = "find keymap (floating picker)" })
 
 -- windows
 vim.keymap.set("n", "<leader>ww", "<C-w>w", { desc = "window swap" })

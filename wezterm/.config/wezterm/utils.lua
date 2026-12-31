@@ -3,16 +3,16 @@ local module = {}
 
 function module.project_switcher()
   local search_paths = {}
-  local home_for_label = wezterm.home_dir
 
   search_paths = {
     wezterm.home_dir,
-    wezterm.home_dir .. "/dev",
+    wezterm.home_dir .. "/projects",
     wezterm.home_dir .. "/.dotfiles",
   }
 
   return wezterm.action.InputSelector {
     title = "Select Project",
+    fuzzy = true,
     choices = (function()
       local choices = {}
       local seen_projects = {}
@@ -37,7 +37,10 @@ function module.project_switcher()
               if not seen_projects[project_path] then
                 seen_projects[project_path] = true
 
-                local label = project_path:gsub(home_for_label, "~")
+                local label = project_path
+                if label:sub(1, #wezterm.home_dir) == wezterm.home_dir then
+                  label = "~" .. label:sub(#wezterm.home_dir + 1)
+                end
 
                 table.insert(choices, {
                   label = label,

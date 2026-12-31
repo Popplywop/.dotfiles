@@ -23,8 +23,22 @@ local gruber_darker_palette = {
   wisteria = "#9e95c7"
 }
 
+-- Gruber Darker isn't one of WezTerm's built-in schemes, so it's defined
+-- here (from iTerm2-Color-Schemes) instead of relying on a local checkout.
+local gruber_darker_scheme = {
+  foreground = "#e4e4ef",
+  background = "#181818",
+  cursor_bg = "#ffdd33",
+  cursor_border = "#ffdd33",
+  cursor_fg = "#a6a6a6",
+  selection_bg = "#ffffff",
+  selection_fg = "#52494e",
+  ansi = { "#181818", "#f43841", "#73c936", "#ffdd33", "#96a6c8", "#9e95c7", "#95a99f", "#e4e4ef" },
+  brights = { "#52494e", "#ff4f58", "#73c936", "#ffdd33", "#96a6c8", "#afafd7", "#95a99f", "#f5f5f5" },
+}
+
 function module.apply_to_config(config)
-  config.color_scheme_dirs = { '/home/jpopple/.local/iTerm2-Color-Schemes/wezterm' }
+  config.color_schemes = { ['Gruber Darker'] = gruber_darker_scheme }
   config.color_scheme = 'Gruber Darker'
   config.colors = {
     tab_bar = {
